@@ -1,0 +1,46 @@
+[package]
+name = "anywifi"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.89"
+description = "Wi-Fi discovery, connection and profile management across operating systems"
+license = "MIT"
+repository = "https://github.com/PuffyWithEyes/anywifi"
+documentation = "https://docs.rs/anywifi"
+keywords = ["wifi", "wlan", "wireless", "networking"]
+categories = ["network-programming", "os"]
+include = ["/src/**", "/build.rs", "/LICENSE", "/README.md"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+[features]
+default = ["sync"]
+sync = []
+async = ["dep:blocking"]
+sync-async = ["sync", "async"]
+serde = ["dep:serde"]
+tracing = ["dep:tracing"]
+
+[dependencies]
+blocking = { version = "1.6", optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+thiserror = "2"
+tracing = { version = "0.1", default-features = false, features = ["std"], optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = "5.15"
+
+[target.'cfg(target_os = "fuchsia")'.dependencies]
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.101", features = ["Win32_NetworkManagement_WiFi", "Win32_NetworkManagement_Ndis", "Win32_Foundation"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSSet", "NSEnumerator", "NSError", "NSData"] }
+objc2-core-wlan = { version = "0.3", default-features = false, features = ["std", "CWInterface", "CWNetwork", "CWWiFiClient", "CoreWLANTypes", "CWConfiguration", "CWNetworkProfile"] }
+
+[build-dependencies]
+cc = "1"

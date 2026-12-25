@@ -1,0 +1,122 @@
+name: anywifi
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  RUST_NIGHTLY: nightly-2026-03-10
+
+jobs:
+  native:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - run: cargo build --locked
+      - run: cargo build --locked --features async
+      - run: cargo build --locked --no-default-features --features async
+      - run: cargo build --locked --no-default-features --features sync-async
+      - run: cargo check --locked --features serde
+      - run: cargo check --locked --features tracing
+      - run: cargo check --locked --no-default-features --features async,serde,tracing
+      - run: cargo clippy --locked --all-targets --all-features -- -D warnings
+      - name: Build the docs.rs layout and compile examples for each API
+        if: runner.os == 'Linux'
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: |
+          cargo doc --locked --no-deps --all-features
+          for feature in sync async sync-async; do
+            cargo test --locked --doc --no-default-features --features "$feature"
+          done
+      - name: Check the minimum supported Rust version
+        if: runner.os == 'Linux'
+        run: |
+          msrv=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].rust_version')
+          rustup toolchain install "$msrv" --profile minimal
+          cargo +"$msrv" check --locked --all-features
+      - name: Check formatting with the project's nightly rustfmt options
+        if: runner.os == 'Linux'
+        run: |
+          rustup toolchain install "$RUST_NIGHTLY" --profile minimal --component rustfmt
+          cargo +"$RUST_NIGHTLY" fmt --all -- --check
+      - name: Check Linux on ARM64 with glibc and musl
+        if: runner.os == 'Linux'
+        run: |
+          rustup target add aarch64-unknown-linux-gnu aarch64-unknown-linux-musl
+          cargo check --locked --all-features --target aarch64-unknown-linux-gnu --target aarch64-unknown-linux-musl
+      - name: Check the lowest supported zbus release
+        if: runner.os == 'Linux'
+        run: |
+          cargo update -p zbus --precise 5.15.0
+          cargo check --locked --all-features
+
+  cross:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - i686-win7-windows-msvc
+          - x86_64-win7-windows-msvc
+          - x86_64-unknown-freebsd
+          - x86_64-unknown-netbsd
+          - x86_64-unknown-openbsd
+          - x86_64-unknown-dragonfly
+          - x86_64-unknown-illumos
+          - x86_64-pc-solaris
+          - x86_64-unknown-redox
+          - x86_64-unknown-fuchsia
+          - x86_64-pc-nto-qnx710
+          - x86_64-wrs-vxworks
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install "$RUST_NIGHTLY" --profile minimal --component rust-src
+      - name: Install OpenBSD headers
+        if: matrix.target == 'x86_64-unknown-openbsd'
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --retry 3 -fsSLO https://cdn.openbsd.org/pub/OpenBSD/7.8/amd64/comp78.tgz
+          echo 'a2a8a6f9b83e4e43e609e7ef4cb22c676f4e6fcfb9407ea566ed31a8021d386f  comp78.tgz' | sha256sum --check
+          mkdir sysroot
+          tar -xzf comp78.tgz -C sysroot ./usr/include
+      - name: Check each API
+        env:
+          TARGET: ${{ matrix.target }}
+          CC_x86_64_unknown_openbsd: clang
+          AR_x86_64_unknown_openbsd: ar
+          CFLAGS_x86_64_unknown_openbsd: --sysroot=${{ runner.temp }}/sysroot
+          WIND_RELEASE_ID: '24.03'
+        run: |
+          for feature in sync async sync-async sync-async,serde,tracing; do
+            cargo +"$RUST_NIGHTLY" check --locked -Zbuild-std=std,panic_abort --target "$TARGET" --no-default-features --features "$feature"
+          done
+
+  package:
+    runs-on: ubuntu-latest
+    needs: [native, cross]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - run: cargo package --locked
+      - uses: actions/upload-artifact@v4
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: anywifi
+          path: target/package/*.crate
+          if-no-files-found: error
